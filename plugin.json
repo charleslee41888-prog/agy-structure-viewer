@@ -1,0 +1,8 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-structure-viewer",
+  "displayName": "原子结构预览",
+  "version": "1.0.0",
+  "description": "Antigravity 侧边栏 3D 原子结构预览插件，支持 POSCAR、CONTCAR、CIF、XYZ、extXYZ，并支持一键调用本机 VESTA 打开。",
+  "logo": "assets/logo.svg"
+}

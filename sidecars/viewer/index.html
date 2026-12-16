@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>原子结构预览</title>
+<style>
+  :root {
+    --bg: #111318;
+    --panel: #191d24;
+    --border: #2a303c;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --ok: #10b981;
+    --warn: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+    font-size: 12px; overflow: hidden;
+  }
+  .app { display: flex; flex-direction: column; height: 100vh; }
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding: 8px 10px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  select, input[type="text"], button {
+    background: #0f1217; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 8px; font-size: 12px; outline: none;
+  }
+  select:focus, input[type="text"]:focus { border-color: var(--accent); }
+  button { cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  button:hover { border-color: #4b5563; background: #1f242d; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent-hover); }
+  button.active { background: #1e3a8a; border-color: var(--accent); color: #bfdbfe; }
+  .grow { flex: 1 1 140px; min-width: 120px; }
+  .main { display: flex; flex: 1; min-height: 0; position: relative; }
+  .sidebar {
+    width: 220px; min-width: 170px; max-width: 300px; background: var(--panel);
+    border-right: 1px solid var(--border); display: flex; flex-direction: column;
+    transition: width 0.15s;
+  }
+  .sidebar.collapsed { width: 0; min-width: 0; overflow: hidden; border-right: none; }
+  .side-head {
+    padding: 6px 8px; border-bottom: 1px solid var(--border);
+    display: flex; gap: 4px; align-items: center;
+  }
+  .file-list { flex: 1; overflow-y: auto; padding: 4px; }
+  .file-item {
+    padding: 5px 7px; border-radius: 5px; cursor: pointer;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .file-item:hover { background: #232833; }
+  .file-item.selected { background: #1e3a8a55; border: 1px solid #3b82f666; }
+  .file-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-rel { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .canvas-wrap { flex: 1; position: relative; overflow: hidden; background: radial-gradient(circle at 50% 45%, #1a1f29 0%, #0d1016 100%); }
+  canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .hud-top {
+    position: absolute; top: 8px; left: 8px; right: 8px;
+    display: flex; justify-content: space-between; pointer-events: none; gap: 8px;
+  }
+  .hud-pill {
+    pointer-events: auto; background: #111318cc; backdrop-filter: blur(6px);
+    border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  }
+  .hud-bottom {
+    position: absolute; bottom: 8px; left: 8px; right: 8px;
+    display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none; gap: 8px;
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px; }
+  .el-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+  .el-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: 1px solid #ffffff44; }
+  .drop-overlay {
+    position: absolute; inset: 0; background: #1d4ed833; border: 2px dashed var(--accent);
+    display: none; align-items: center; justify-content: center; font-size: 15px; font-weight: 600;
+    z-index: 20; pointer-events: none;
+  }
+  .drop-overlay.show { display: flex; }
+  .empty-hint {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; color: var(--muted); gap: 8px; pointer-events: none;
+  }
+  .frame-bar {
+    display: none; align-items: center; gap: 8px; padding: 5px 10px;
+    background: var(--panel); border-top: 1px solid var(--border);
+  }
+  .frame-bar.show { display: flex; }
+  .frame-bar input[type="range"] { flex: 1; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="toolbar">
+    <button id="btnToggleList" title="展开/收起文件列表">📁</button>
+    <select id="rootSelect" style="max-width:170px;"></select>
+    <button id="btnScan" title="重新扫描">刷新</button>
+    <input id="filterInput" class="grow" type="text" placeholder="筛选文件名 (如 POSCAR, cif, xyz)..." />
+    <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+      <input id="fileInput" type="file" accept=".vasp,.cif,.xyz,.extxyz,*" style="display:none;" />
+      <button id="btnPickLocal" type="button">打开本地文件</button>
+    </label>
+    <button id="btnVesta" class="primary" title="使用 D:\VESTA-win64\VESTA-win64\VESTA.exe 打开当前结构">用 VESTA 打开</button>
+  </div>
+
+  <div class="main" id="dropZone">
+    <div class="sidebar" id="sidebar">
+      <div class="side-head">
+        <span id="fileCount" style="color:var(--muted);">未扫描</span>
+      </div>
+      <div class="file-list" id="fileList"></div>
+    </div>
+
+    <div class="canvas-wrap">
+      <canvas id="view3d"></canvas>
+      <div class="empty-hint" id="emptyHint">
+        <div style="font-size:14px;color:var(--text);">选择左侧结构文件，或将 POSCAR / CIF / XYZ / extXYZ 拖放到此处</div>
+        <div>左键旋转 · 滚轮缩放 · Shift+左键平移 · 点击两个原子测距</div>
+      </div>
+      <div class="drop-overlay" id="dropOverlay">松开即可加载结构文件</div>
+
+      <div class="hud-top">
+        <div class="hud-pill" id="infoPill" style="display:none;">
+          <span id="structTitle" style="font-weight:600;">-</span>
+          <span id="structMeta" style="color:var(--muted);"></span>
+        </div>
+        <div class="hud-pill" style="margin-left:auto;">
+          <button id="btnStyle" title="切换球棍 / 空间填充">球棍</button>
+          <button id="btnCell" class="active" title="显示/隐藏晶胞框">晶胞</button>
+          <button id="btnLabels" title="显示/隐藏元素标签">标签</button>
+          <select id="supercellSelect" title="超胞扩展">
+            <option value="1,1,1">1×1×1</option>
+            <option value="2,2,1">2×2×1</option>
+            <option value="2,2,2">2×2×2</option>
+            <option value="3,3,1">3×3×1</option>
+          </select>
+          <button id="btnResetView" title="重置视角">重置</button>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="hud-pill legend" id="legendPill" style="display:none;"></div>
+        <div class="hud-pill" id="measurePill" style="display:none;color:#fbbf24;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="frame-bar" id="frameBar">
+    <button id="btnPlay">▶</button>
+    <input id="frameRange" type="range" min="0" max="0" value="0" />
+    <span id="frameLabel" style="min-width:95px;text-align:right;color:var(--muted);">1 / 1</span>
+  </div>
+</div>
+
+<script>
+const callApi = async (path, body = {}) => {
+  const fetcher = (window.sidecar && typeof window.sidecar.fetch === 'function')
+    ? (p, opts) => window.sidecar.fetch(p, opts)
+    : (p, opts) => fetch(p, opts);
+  const res = await fetcher(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return await res.json();
+};
+
+const CPK = {
+  H: ['#ffffff', 0.31], He: ['#d9ffff', 0.28], Li: ['#cc80ff', 1.28], Be: ['#c2ff00', 0.96],
+  B: ['#ffb5b5', 0.84], C: ['#52525b', 0.76], N: ['#3050f8', 0.71], O: ['#ef4444', 0.66],
+  F: ['#22c55e', 0.57], Na: ['#ab5cf2', 1.66], Mg: ['#8aff00', 1.41], Al: ['#bfa6a6', 1.21],
+  Si: ['#f0c8a0', 1.11], P: ['#ff8000', 1.07], S: ['#eab308', 1.05], Cl: ['#1ff01f', 1.02],
+  K: ['#8f40d4', 2.03], Ca: ['#3dff00', 1.76], Ti: ['#bfc2c7', 1.60], V: ['#a6a6ab', 1.53],
+  Cr: ['#8a99c7', 1.39], Mn: ['#9c7ac7', 1.39], Fe: ['#e06633', 1.32], Co: ['#f090a0', 1.26],
+  Ni: ['#50d050', 1.24], Cu: ['#c88033', 1.32], Zn: ['#7d80b0', 1.22], Br: ['#a62929', 1.20],
+  Ag: ['#c0c0c0', 1.45], I: ['#940094', 1.39], Pt: ['#d0d0e0', 1.36], Au: ['#f59e0b', 1.36],
+};
+function getElInfo(el) {
+  return CPK[el] || ['#94a3b8', 1.1];
+}
+
+const state = {
+  files: [],
+  currentPath: '',
+  currentName: '',
+  format: '',
+  frames: [],
+  frameIdx: 0,
+  playing: false,
+  playTimer: null,
+  style: 'ball', // 'ball' | 'space'
+  showCell: true,
+  showLabels: false,
+  supercell: [1, 1, 1],
+  rotX: -0.45,
+  rotY: 0.65,
+  zoom: 1.0,
+  panX: 0,
+  panY: 0,
+  selectedAtoms: [],
+  projectedAtoms: [],
+};
+
+const canvas = document.getElementById('view3d');
+const ctx = canvas.getContext('2d');
+
+function resizeCanvas() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+window.addEventListener('resize', resizeCanvas);
+
+function buildExpandedScene() {
+  const frame = state.frames[state.frameIdx];
+  if (!frame) return { atoms: [], cell: null };
+  const [na, nb, nc] = state.supercell;
+  const cell = frame.cell;
+  let atoms = [];
+  if (cell && (na > 1 || nb > 1 || nc > 1)) {
+    for (let ia = 0; ia < na; ia++) {
+      for (let ib = 0; ib < nb; ib++) {
+        for (let ic = 0; ic < nc; ic++) {
+          const ox = ia * cell[0][0] + ib * cell[1][0] + ic * cell[2][0];
+          const oy = ia * cell[0][1] + ib * cell[1][1] + ic * cell[2][1];
+          const oz = ia * cell[0][2] + ib * cell[1][2] + ic * cell[2][2];
+          for (let idx = 0; idx < frame.atoms.length; idx++) {
+            const a = frame.atoms[idx];
+            atoms.push({ element: a.element, x: a.x + ox, y: a.y + oy, z: a.z + oz, origIdx: idx });
+          }
+        }
+      }
+    }
+  } else {
+    atoms = frame.atoms.map((a, idx) => ({ ...a, origIdx: idx }));
+  }
+  return { atoms, cell };
+}
+
+function rotatePoint(p, cx, cy, cz) {
+  const x = p[0] - cx, y = p[1] - cy, z = p[2] - cz;
+  const cy1 = Math.cos(state.rotY), sy1 = Math.sin(state.rotY);
+  const x1 = x * cy1 + z * sy1;
+  const z1 = -x * sy1 + z * cy1;
+  const cx1 = Math.cos(state.rotX), sx1 = Math.sin(state.rotX);
+  const y2 = y * cx1 - z1 * sx1;
+  const z2 = y * sx1 + z1 * cx1;
+  return [x1, y2, z2];
+}
+
+function draw() {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+  if (!state.frames.length) return;
+
+  const { atoms, cell } = buildExpandedScene();
+  if (!atoms.length) return;
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const a of atoms) {
+    if (a.x < minX) minX = a.x; if (a.x > maxX) maxX = a.x;
+    if (a.y < minY) minY = a.y; if (a.y > maxY) maxY = a.y;
+    if (a.z < minZ) minZ = a.z; if (a.z > maxZ) maxZ = a.z;
+  }
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
+  const span = Math.max(4, maxX - minX, maxY - minY, maxZ - minZ);
+  const baseScale = (Math.min(w, h) * 0.62) / span * state.zoom;
+  const ox = w / 2 + state.panX;
+  const oy = h / 2 + state.panY;
+
+  const proj = (pt) => {
+    const [rx, ry, rz] = rotatePoint(pt, cx, cy, cz);
+    const persp = 1 / (1 - rz / (span * 4.5));
+    return {
+      sx: ox + rx * baseScale * persp,
+      sy: oy - ry * baseScale * persp,
+      z: rz,
+      scale: baseScale * persp,
+    };
+  };
+
+  // Draw unit cell box
+  if (state.showCell && cell) {
+    const [a, b, c] = cell;
+    const corners = [
+      [0, 0, 0], a, b, [a[0]+b[0], a[1]+b[1], a[2]+b[2]],
+      c, [a[0]+c[0], a[1]+c[1], a[2]+c[2]], [b[0]+c[0], b[1]+c[1], b[2]+c[2]],
+      [a[0]+b[0]+c[0], a[1]+b[1]+c[1], a[2]+b[2]+c[2]],
+    ].map(proj);
+    const edges = [
+      [0,1,'#ef4444'], [0,2,'#22c55e'], [0,4,'#3b82f6'],
+      [1,3,'#64748b88'], [1,5,'#64748b88'], [2,3,'#64748b88'], [2,6,'#64748b88'],
+      [3,7,'#64748b88'], [4,5,'#64748b88'], [4,6,'#64748b88'], [5,7,'#64748b88'], [6,7,'#64748b88'],
+    ];
+    ctx.lineWidth = 1.25;
+    for (const [i, j, col] of edges) {
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(corners[i].sx, corners[i].sy);
+      ctx.lineTo(corners[j].sx, corners[j].sy);
+      ctx.stroke();
+    }
+  }
+
+  // Compute bonds (for reasonable atom counts <= 1200)
+  const bonds = [];
+  if (state.style === 'ball' && atoms.length <= 1200) {
+    for (let i = 0; i < atoms.length; i++) {
+      const a = atoms[i];
+      const ra = getElInfo(a.element)[1];
+      for (let j = i + 1; j < atoms.length; j++) {
+        const b = atoms[j];
+        const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        const d2 = dx*dx + dy*dy + dz*dz;
+        if (d2 > 12.25) continue;
+        const rb = getElInfo(b.element)[1];
+        const cutoff = (ra + rb) * 1.25;
+        if (d2 > 0.16 && d2 <= cutoff * cutoff) {
+          bonds.push([i, j]);
+        }
+      }
+    }
+  }
+
+  const pAtoms = atoms.map((a, idx) => {
+    const p = proj([a.x, a.y, a.z]);
+    const [color, covR] = getElInfo(a.element);
+    const r = (state.style === 'space' ? covR * 1.0 : Math.max(0.28, covR * 0.36)) * p.scale;
+    return { ...a, idx, ...p, color, r: Math.max(2.5, r) };
+  });
+
+  state.projectedAtoms = pAtoms;
+
+  const drawItems = [];
+  for (const [i, j] of bonds) {
+    const pa = pAtoms[i], pb = pAtoms[j];
+    drawItems.push({ type: 'bond', z: (pa.z + pb.z) / 2, pa, pb });
+  }
+  for (const pa of pAtoms) {
+    drawItems.push({ type: 'atom', z: pa.z, pa });
+  }
+  drawItems.sort((u, v) => u.z - v.z);
+
+  for (const item of drawItems) {
+    if (item.type === 'bond') {
+      ctx.strokeStyle = '#94a3b8aa';
+      ctx.lineWidth = Math.max(1.2, Math.min(4.5, item.pa.scale * 0.12));
+      ctx.beginPath();
+      ctx.moveTo(item.pa.sx, item.pa.sy);
+      ctx.lineTo(item.pb.sx, item.pb.sy);
+      ctx.stroke();
+    } else {
+      const a = item.pa;
+      const g = ctx.createRadialGradient(a.sx - a.r * 0.3, a.sy - a.r * 0.3, a.r * 0.1, a.sx, a.sy, a.r);
+      g.addColorStop(0, '#ffffffcc');
+      g.addColorStop(0.25, a.color);
+      g.addColorStop(1, '#09090b');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(a.sx, a.sy, a.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (state.selectedAtoms.includes(a.idx)) {
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+      if (state.showLabels && a.r >= 7) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = `${Math.max(9, Math.min(12, Math.round(a.r * 0.8)))}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(a.element, a.sx, a.sy);
+      }
+    }
+  }
+}
+
+function updateHUD() {
+  const empty = document.getElementById('emptyHint');
+  const info = document.getElementById('infoPill');
+  const legend = document.getElementById('legendPill');
+  const frameBar = document.getElementById('frameBar');
+  if (!state.frames.length) {
+    empty.style.display = 'flex';
+    info.style.display = 'none';
+    legend.style.display = 'none';
+    frameBar.classList.remove('show');
+    return;
+  }
+  empty.style.display = 'none';
+  info.style.display = 'flex';
+  const frame = state.frames[state.frameIdx];
+  const counts = {};
+  for (const a of frame.atoms) counts[a.element] = (counts[a.element] || 0) + 1;
+  const formula = Object.entries(counts).map(([el, c]) => `${el}${c > 1 ? c : ''}`).join(' ');
+  document.getElementById('structTitle').textContent = state.currentName;
+  const energyStr = frame.energy != null ? ` · E=${frame.energy.toFixed(4)} eV` : '';
+  document.getElementById('structMeta').textContent = `${state.format} · ${frame.atoms.length} 原子 (${formula})${energyStr}`;
+
+  legend.style.display = 'flex';
+  legend.innerHTML = Object.entries(counts)
+    .map(([el, c]) => `<span class="el-tag"><i class="el-dot" style="background:${getElInfo(el)[0]};"></i>${el}: ${c}</span>`)
+    .join('');
+
+  if (state.frames.length > 1) {
+    frameBar.classList.add('show');
+    const range = document.getElementById('frameRange');
+    range.max = String(state.frames.length - 1);
+    range.value = String(state.frameIdx);
+    document.getElementById('frameLabel').textContent = `帧 ${state.frameIdx + 1} / ${state.frames.length}`;
+  } else {
+    frameBar.classList.remove('show');
+  }
+}
+
+function updateMeasureHUD() {
+  const pill = document.getElementById('measurePill');
+  if (state.selectedAtoms.length === 0) {
+    pill.style.display = 'none';
+    return;
+  }
+  const { atoms } = buildExpandedScene();
+  if (state.selectedAtoms.length === 1) {
+    const a = atoms[state.selectedAtoms[0]];
+    pill.style.display = 'flex';
+    pill.textContent = a ? `已选: ${a.element}#${a.origIdx + 1} (${a.x.toFixed(3)}, ${a.y.toFixed(3)}, ${a.z.toFixed(3)})` : '';
+  } else if (state.selectedAtoms.length === 2) {
+    const a = atoms[state.selectedAtoms[0]];
+    const b = atoms[state.selectedAtoms[1]];
+    if (a && b) {
+      const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      pill.style.display = 'flex';
+      pill.textContent = `距离 ${a.element}#${a.origIdx + 1} — ${b.element}#${b.origIdx + 1}: ${d.toFixed(4)} Å`;
+    }
+  }
+}
+
+async function loadStructure(payload) {
+  const res = await callApi('/api/read', payload);
+  if (!res.ok) {
+    alert(res.error || '解析失败');
+    return;
+  }
+  state.currentPath = res.path || '';
+  state.currentName = res.name;
+  state.format = res.format;
+  state.frames = res.frames || [];
+  state.frameIdx = 0;
+  state.selectedAtoms = [];
+  state.zoom = 1.0;
+  state.panX = 0;
+  state.panY = 0;
+  updateHUD();
+  updateMeasureHUD();
+  draw();
+}
+
+function renderFileList() {
+  const q = document.getElementById('filterInput').value.trim().toLowerCase();
+  const listEl = document.getElementById('fileList');
+  const filtered = state.files.filter((f) => !q || f.name.toLowerCase().includes(q) || f.rel.toLowerCase().includes(q));
+  document.getElementById('fileCount').textContent = `共 ${filtered.length} 个结构文件`;
+  listEl.innerHTML = '';
+  for (const f of filtered) {
+    const div = document.createElement('div');
+    div.className = 'file-item' + (f.path === state.currentPath ? ' selected' : '');
+    div.innerHTML = `<div class="file-name">${f.name}</div><div class="file-rel" title="${f.rel}">${f.rel}</div>`;
+    div.onclick = async () => {
+      await loadStructure({ path: f.path });
+      renderFileList();
+    };
+    listEl.appendChild(div);
+  }
+}
+
+async function scanSelectedRoot() {
+  const dir = document.getElementById('rootSelect').value;
+  if (!dir) return;
+  document.getElementById('fileCount').textContent = '扫描中...';
+  const res = await callApi('/api/scan', { dir });
+  if (res.ok) {
+    state.files = res.files || [];
+    renderFileList();
+  } else {
+    document.getElementById('fileCount').textContent = res.error || '扫描失败';
+  }
+}
+
+// Mouse interaction
+let dragMode = null, lastX = 0, lastY = 0, moved = false;
+canvas.addEventListener('mousedown', (e) => {
+  dragMode = e.shiftKey ? 'pan' : 'rot';
+  lastX = e.clientX; lastY = e.clientY; moved = false;
+});
+window.addEventListener('mousemove', (e) => {
+  if (!dragMode) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
+  lastX = e.clientX; lastY = e.clientY;
+  if (dragMode === 'rot') {
+    state.rotY += dx * 0.01;
+    state.rotX += dy * 0.01;
+  } else {
+    state.panX += dx;
+    state.panY += dy;
+  }
+  draw();
+});
+window.addEventListener('mouseup', (e) => {
+  if (dragMode && !moved) {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    let best = null, bestZ = -Infinity;
+    for (const a of state.projectedAtoms) {
+      const d = Math.hypot(a.sx - mx, a.sy - my);
+      if (d <= Math.max(6, a.r + 2) && a.z > bestZ) {
+        bestZ = a.z; best = a;
+      }
+    }
+    if (best) {
+      if (state.selectedAtoms.length >= 2) state.selectedAtoms = [];
+      if (!state.selectedAtoms.includes(best.idx)) state.selectedAtoms.push(best.idx);
+      updateMeasureHUD();
+      draw();
+    }
+  }
+  dragMode = null;
+});
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.1 : 0.9;
+  state.zoom = Math.max(0.2, Math.min(8.0, state.zoom * factor));
+  draw();
+}, { passive: false });
+
+// Controls
+document.getElementById('btnToggleList').onclick = () => {
+  document.getElementById('sidebar').classList.toggle('collapsed');
+  setTimeout(resizeCanvas, 170);
+};
+document.getElementById('btnScan').onclick = scanSelectedRoot;
+document.getElementById('rootSelect').onchange = scanSelectedRoot;
+document.getElementById('filterInput').oninput = renderFileList;
+document.getElementById('btnStyle').onclick = (e) => {
+  state.style = state.style === 'ball' ? 'space' : 'ball';
+  e.target.textContent = state.style === 'ball' ? '球棍' : '填充';
+  draw();
+};
+document.getElementById('btnCell').onclick = (e) => {
+  state.showCell = !state.showCell;
+  e.target.classList.toggle('active', state.showCell);
+  draw();
+};
+document.getElementById('btnLabels').onclick = (e) => {
+  state.showLabels = !state.showLabels;
+  e.target.classList.toggle('active', state.showLabels);
+  draw();
+};
+document.getElementById('supercellSelect').onchange = (e) => {
+  state.supercell = e.target.value.split(',').map(Number);
+  state.selectedAtoms = [];
+  updateMeasureHUD();
+  draw();
+};
+document.getElementById('btnResetView').onclick = () => {
+  state.rotX = -0.45; state.rotY = 0.65; state.zoom = 1.0; state.panX = 0; state.panY = 0;
+  draw();
+};
+document.getElementById('frameRange').oninput = (e) => {
+  state.frameIdx = Number(e.target.value);
+  updateHUD();
+  draw();
+};
+document.getElementById('btnPlay').onclick = (e) => {
+  state.playing = !state.playing;
+  e.target.textContent = state.playing ? '⏸' : '▶';
+  if (state.playing) {
+    state.playTimer = setInterval(() => {
+      if (state.frames.length <= 1) return;
+      state.frameIdx = (state.frameIdx + 1) % state.frames.length;
+      updateHUD(); draw();
+    }, 120);
+  } else {
+    clearInterval(state.playTimer);
+  }
+};
+document.getElementById('btnPickLocal').onclick = () => document.getElementById('fileInput').click();
+document.getElementById('fileInput').onchange = async (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  const text = await f.text();
+  await loadStructure({ fileName: f.name, text });
+};
+document.getElementById('btnVesta').onclick = async () => {
+  const res = await callApi('/api/open-vesta', { path: state.currentPath });
+  if (!res.ok) alert(res.error || '无法启动 VESTA');
+};
+
+// Drag & Drop
+const dropZone = document.getElementById('dropZone');
+const dropOverlay = document.getElementById('dropOverlay');
+dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropOverlay.classList.add('show'); });
+dropZone.addEventListener('dragleave', () => dropOverlay.classList.remove('show'));
+dropZone.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  dropOverlay.classList.remove('show');
+  const f = e.dataTransfer?.files?.[0];
+  if (!f) return;
+  const text = await f.text();
+  await loadStructure({ fileName: f.name, text });
+});
+
+let lastPendingSeq = 0;
+async function pollPending() {
+  try {
+    const res = await callApi('/api/pending', { since: lastPendingSeq });
+    if (res?.ok && res.hasNew && res.path) {
+      lastPendingSeq = res.seq;
+      await loadStructure({ path: res.path });
+      renderFileList();
+    } else if (res?.ok && typeof res.seq === 'number') {
+      lastPendingSeq = Math.max(lastPendingSeq, res.seq);
+    }
+  } catch {
+    // ignore transient poll error
+  }
+}
+
+window.addEventListener('paste', async (e) => {
+  if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+  const text = e.clipboardData?.getData('text/plain')?.trim();
+  if (!text) return;
+  const res = await callApi('/api/open-file', { path: text });
+  if (res?.ok && res.path) {
+    lastPendingSeq = res.seq;
+    await loadStructure({ path: res.path });
+    renderFileList();
+  }
+});
+
+async function init() {
+  resizeCanvas();
+  const res = await callApi('/api/roots');
+  if (res.ok && res.roots?.length) {
+    const sel = document.getElementById('rootSelect');
+    sel.innerHTML = res.roots.map((r) => `<option value="${r}">${r}</option>`).join('');
+    await scanSelectedRoot();
+  }
+  if (!res.vestaAvailable) {
+    document.getElementById('btnVesta').title = `未找到 ${res.vestaPath}`;
+  }
+  await pollPending();
+  setInterval(pollPending, 600);
+}
+init();
+</script>
+</body>
+</html>
