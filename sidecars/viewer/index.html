@@ -75,9 +75,20 @@
     position: absolute; bottom: 8px; left: 8px; right: 8px;
     display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none; gap: 8px;
   }
-  .legend { display: flex; flex-wrap: wrap; gap: 6px; }
-  .el-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
-  .el-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: 1px solid #ffffff44; }
+  .element-bar {
+    display: none; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  .element-bar.show { display: flex; }
+  .el-tag {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500;
+    padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border);
+    background: #0f1217; color: var(--text); cursor: pointer; user-select: none;
+  }
+  .el-tag:hover { border-color: #60a5fa; background: #1e293b; }
+  .el-tag.active { background: #1e3a8a66; border-color: #3b82f6; color: #f8fafc; }
+  .el-tag.hidden-el { opacity: 0.4; text-decoration: line-through; background: #0b0d11; }
+  .el-dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; border: 1px solid #ffffff55; }
   .drop-overlay {
     position: absolute; inset: 0; background: #1d4ed833; border: 2px dashed var(--accent);
     display: none; align-items: center; justify-content: center; font-size: 15px; font-weight: 600;
@@ -110,6 +121,8 @@
     <button id="btnVesta" class="primary" title="使用 D:\VESTA-win64\VESTA-win64\VESTA.exe 打开当前结构">用 VESTA 打开</button>
   </div>
 
+  <div class="element-bar" id="legendPill"></div>
+
   <div class="main" id="dropZone">
     <div class="sidebar" id="sidebar">
       <div class="side-head">
@@ -122,7 +135,7 @@
       <canvas id="view3d"></canvas>
       <div class="empty-hint" id="emptyHint">
         <div style="font-size:14px;color:var(--text);">选择左侧结构文件，或将 POSCAR / CIF / XYZ / extXYZ 拖放到此处</div>
-        <div>左键旋转 · 滚轮缩放 · Shift+左键平移 · 点击两个原子测距</div>
+        <div>左键旋转 · 滚轮缩放 · 中键/Shift+左键平移 · 点击两个原子测距</div>
       </div>
       <div class="drop-overlay" id="dropOverlay">松开即可加载结构文件</div>
 
@@ -146,7 +159,6 @@
       </div>
 
       <div class="hud-bottom">
-        <div class="hud-pill legend" id="legendPill" style="display:none;"></div>
         <div class="hud-pill" id="measurePill" style="display:none;color:#fbbf24;"></div>
       </div>
     </div>
@@ -206,6 +218,7 @@ const state = {
   panY: 0,
   selectedAtoms: [],
   projectedAtoms: [],
+  hiddenElements: new Set(),
 };
 
 const canvas = document.getElementById('view3d');
@@ -264,11 +277,12 @@ function draw() {
   ctx.clearRect(0, 0, w, h);
   if (!state.frames.length) return;
 
-  const { atoms, cell } = buildExpandedScene();
-  if (!atoms.length) return;
+  const { atoms: allAtoms, cell } = buildExpandedScene();
+  if (!allAtoms.length) return;
+  const atoms = allAtoms.filter((a) => !state.hiddenElements.has(a.element));
 
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (const a of atoms) {
+  for (const a of allAtoms) {
     if (a.x < minX) minX = a.x; if (a.x > maxX) maxX = a.x;
     if (a.y < minY) minY = a.y; if (a.y > maxY) maxY = a.y;
     if (a.z < minZ) minZ = a.z; if (a.z > maxZ) maxZ = a.z;
@@ -395,7 +409,7 @@ function updateHUD() {
   if (!state.frames.length) {
     empty.style.display = 'flex';
     info.style.display = 'none';
-    legend.style.display = 'none';
+    legend.classList.remove('show');
     frameBar.classList.remove('show');
     return;
   }
@@ -409,10 +423,43 @@ function updateHUD() {
   const energyStr = frame.energy != null ? ` · E=${frame.energy.toFixed(4)} eV` : '';
   document.getElementById('structMeta').textContent = `${state.format} · ${frame.atoms.length} 原子 (${formula})${energyStr}`;
 
-  legend.style.display = 'flex';
-  legend.innerHTML = Object.entries(counts)
-    .map(([el, c]) => `<span class="el-tag"><i class="el-dot" style="background:${getElInfo(el)[0]};"></i>${el}: ${c}</span>`)
-    .join('');
+  legend.classList.add('show');
+  legend.innerHTML = '';
+  for (const [el, c] of Object.entries(counts)) {
+    const visible = !state.hiddenElements.has(el);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'el-tag ' + (visible ? 'active' : 'hidden-el');
+    btn.title = '点击切换显示/隐藏，双击仅看此元素';
+    btn.innerHTML = `<i class="el-dot" style="background:${getElInfo(el)[0]};"></i><span>${el}: ${c}</span>`;
+    btn.onclick = () => {
+      if (state.hiddenElements.has(el)) state.hiddenElements.delete(el);
+      else state.hiddenElements.add(el);
+      state.selectedAtoms = [];
+      updateHUD();
+      updateMeasureHUD();
+      draw();
+    };
+    btn.ondblclick = () => {
+      state.hiddenElements = new Set(Object.keys(counts).filter((k) => k !== el));
+      state.selectedAtoms = [];
+      updateHUD();
+      updateMeasureHUD();
+      draw();
+    };
+    legend.appendChild(btn);
+  }
+  if (state.hiddenElements.size > 0) {
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.textContent = '显示全部';
+    resetBtn.onclick = () => {
+      state.hiddenElements.clear();
+      updateHUD();
+      draw();
+    };
+    legend.appendChild(resetBtn);
+  }
 
   if (state.frames.length > 1) {
     frameBar.classList.add('show');
@@ -431,7 +478,8 @@ function updateMeasureHUD() {
     pill.style.display = 'none';
     return;
   }
-  const { atoms } = buildExpandedScene();
+  const { atoms: allAtoms } = buildExpandedScene();
+  const atoms = allAtoms.filter((a) => !state.hiddenElements.has(a.element));
   if (state.selectedAtoms.length === 1) {
     const a = atoms[state.selectedAtoms[0]];
     pill.style.display = 'flex';
@@ -459,6 +507,7 @@ async function loadStructure(payload) {
   state.frames = res.frames || [];
   state.frameIdx = 0;
   state.selectedAtoms = [];
+  state.hiddenElements = new Set();
   state.zoom = 1.0;
   state.panX = 0;
   state.panY = 0;
@@ -501,7 +550,8 @@ async function scanSelectedRoot() {
 // Mouse interaction
 let dragMode = null, lastX = 0, lastY = 0, moved = false;
 canvas.addEventListener('mousedown', (e) => {
-  dragMode = e.shiftKey ? 'pan' : 'rot';
+  if (e.button === 1) e.preventDefault();
+  dragMode = (e.button === 1 || e.shiftKey) ? 'pan' : 'rot';
   lastX = e.clientX; lastY = e.clientY; moved = false;
 });
 window.addEventListener('mousemove', (e) => {
