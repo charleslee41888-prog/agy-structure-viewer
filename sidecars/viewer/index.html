@@ -399,6 +399,70 @@ function draw() {
       }
     }
   }
+  drawAxisGizmo(w, h, cell);
+}
+
+function drawAxisGizmo(w, h, cell) {
+  const gx = 48;
+  const gy = h - 48;
+  const len = 28;
+  const norm = (v) => {
+    const m = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / m, v[1] / m, v[2] / m];
+  };
+  const axes = cell
+    ? [
+        { label: 'a', vec: norm(cell[0]), color: '#ef4444' },
+        { label: 'b', vec: norm(cell[1]), color: '#22c55e' },
+        { label: 'c', vec: norm(cell[2]), color: '#3b82f6' },
+      ]
+    : [
+        { label: 'x', vec: [1, 0, 0], color: '#ef4444' },
+        { label: 'y', vec: [0, 1, 0], color: '#22c55e' },
+        { label: 'z', vec: [0, 0, 1], color: '#3b82f6' },
+      ];
+
+  const projected = axes.map((ax) => {
+    const [rx, ry, rz] = rotatePoint(ax.vec, 0, 0, 0);
+    return { ...ax, ex: gx + rx * len, ey: gy - ry * len, rz };
+  });
+  projected.sort((u, v) => u.rz - v.rz);
+
+  ctx.save();
+  ctx.fillStyle = '#11131899';
+  ctx.strokeStyle = '#33415588';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(gx, gy, len + 16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  for (const ax of projected) {
+    ctx.strokeStyle = ax.color;
+    ctx.fillStyle = ax.color;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(gx, gy);
+    ctx.lineTo(ax.ex, ax.ey);
+    ctx.stroke();
+
+    const ang = Math.atan2(ax.ey - gy, ax.ex - gx);
+    const hl = 6;
+    ctx.beginPath();
+    ctx.moveTo(ax.ex, ax.ey);
+    ctx.lineTo(ax.ex - hl * Math.cos(ang - 0.45), ax.ey - hl * Math.sin(ang - 0.45));
+    ctx.lineTo(ax.ex - hl * Math.cos(ang + 0.45), ax.ey - hl * Math.sin(ang + 0.45));
+    ctx.closePath();
+    ctx.fill();
+
+    const lx = gx + (ax.ex - gx) * 1.28;
+    const ly = gy + (ax.ey - gy) * 1.28;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ax.label, lx, ly);
+  }
+  ctx.restore();
 }
 
 function updateHUD() {
